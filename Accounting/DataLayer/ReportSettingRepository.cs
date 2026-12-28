@@ -11,6 +11,46 @@ namespace Accounting.DataLayer
     {
         internal const int CommandTimeoutSeconds = 15;
 
+        // Same rule as IDDATA_OVERRIDE in the report packages: a company's own row replaces the shared row.
+        internal const string EffectiveScope = @"
+               (account.IDDATA = :iddata OR (account.IDDATA IS NULL AND NOT EXISTS (
+                    SELECT 1
+                      FROM ACCT_REPORT_SECTION_ACCOUNT own
+                     WHERE own.IDDATA = :iddata
+                       AND own.SECTION_ID = account.SECTION_ID
+                       AND own.KODEACC_ROOT = account.KODEACC_ROOT
+                       AND NVL(own.MATCH_MODE, 'TREE') = NVL(account.MATCH_MODE, 'TREE')
+                       AND NVL(own.GRP_CODE, '-') = NVL(account.GRP_CODE, '-')
+                       AND DECODE(own.JENIS_AKUNTING, 'PKS', 1, 0) = DECODE(account.JENIS_AKUNTING, 'PKS', 1, 0))))";
+
+        // Saves order/status for one company only: a shared row is copied, never changed.
+        internal const string SaveOwnMappingSql = @"
+            MERGE INTO ACCT_REPORT_SECTION_ACCOUNT target
+            USING (
+                SELECT SECTION_ID,
+                       KODEACC_ROOT,
+                       INCLUDE_CHILDREN,
+                       NVL(MATCH_MODE, 'TREE') MATCH_MODE,
+                       GRP_CODE
+                  FROM ACCT_REPORT_SECTION_ACCOUNT
+                 WHERE SECTION_ACCOUNT_ID = :sectionAccountId
+                   AND (IDDATA IS NULL OR IDDATA = :iddata)
+            ) source
+               ON (target.IDDATA = :iddata
+                   AND target.JENIS_AKUNTING = :jenisAkunting
+                   AND target.SECTION_ID = source.SECTION_ID
+                   AND target.KODEACC_ROOT = source.KODEACC_ROOT
+                   AND NVL(target.MATCH_MODE, 'TREE') = source.MATCH_MODE
+                   AND NVL(target.GRP_CODE, '-') = NVL(source.GRP_CODE, '-'))
+             WHEN MATCHED THEN
+                UPDATE SET target.DISPLAY_ORDER = :displayOrder,
+                           target.IS_ACTIVE = :isActive
+             WHEN NOT MATCHED THEN
+                INSERT (SECTION_ID, JENIS_AKUNTING, IDDATA, KODEACC_ROOT, DISPLAY_ORDER,
+                        INCLUDE_CHILDREN, IS_ACTIVE, MATCH_MODE, GRP_CODE)
+                VALUES (source.SECTION_ID, :jenisAkunting, :iddata, source.KODEACC_ROOT, :displayOrder,
+                        source.INCLUDE_CHILDREN, :isActive, source.MATCH_MODE, source.GRP_CODE)";
+
         internal const string SectionQuery = @"
             SELECT SECTION_ID,
                    SECTION_CODE,
@@ -56,7 +96,7 @@ namespace Accounting.DataLayer
                     OR
                     (:jenisAkunting <> 'PKS' AND account.JENIS_AKUNTING IN ('*', :jenisAkunting))
                )
-               AND (account.IDDATA IS NULL OR account.IDDATA = :iddata)
+               AND " + EffectiveScope + @"
              ORDER BY account.DISPLAY_ORDER, account.KODEACC_ROOT";
 
         internal const string ValidationQuery = @"
@@ -93,7 +133,7 @@ namespace Accounting.DataLayer
                         OR
                         (:jenisAkunting <> 'PKS' AND account.JENIS_AKUNTING IN ('*', :jenisAkunting))
                    )
-                   AND (account.IDDATA IS NULL OR account.IDDATA = :iddata)
+                   AND " + EffectiveScope + @"
             ),
             tree_mappings AS (
                 SELECT *

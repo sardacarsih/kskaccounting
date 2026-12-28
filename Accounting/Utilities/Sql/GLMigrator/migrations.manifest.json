@@ -538,6 +538,14 @@
       "script": "migrations/V20261121_001__ais_komponen_acct_default.sql",
       "rollbackScript": "migrations/R20261121_001__ais_komponen_acct_default.sql",
       "checkScript": "migrations/C20261121_001__ais_komponen_acct_default_check.sql"
+    },
+    {
+      "id": "20261228_001_report_mapping_iddata_override",
+      "order": 72,
+      "description": "Report mapping rows owned by an IDDATA override the shared row in every reader, and mapping changes are audited.",
+      "script": "migrations/V20261228_001__report_mapping_iddata_override.sql",
+      "rollbackScript": "migrations/R20261228_001__report_mapping_iddata_override.sql",
+      "checkScript": "migrations/C20261228_001__report_mapping_iddata_override_check.sql"
     }
   ]
 }
