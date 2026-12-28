@@ -32,7 +32,7 @@ BEGIN
         fail('PKS Laba Rugi sections are incomplete.');
     END IF;
 
-    SELECT COUNT(1)
+    SELECT COUNT(DISTINCT account.SECTION_ID || ':' || account.KODEACC_ROOT)
       INTO v_count
       FROM ACCT_REPORT_SECTION_ACCOUNT account
       JOIN ACCT_REPORT_SECTION section

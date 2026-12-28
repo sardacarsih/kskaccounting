@@ -29,6 +29,17 @@ BEGIN
           INTO v_scoped_count;
     END IF;
 
+    -- Once companies own their mappings (20261228_001), scoped PKS rows are normal and must not trigger these
+    -- migrations: 20260729_001 would fail its baseline check and block every later migration.
+    SELECT COUNT(*)
+      INTO v_table_count
+      FROM USER_TABLES
+     WHERE TABLE_NAME = 'ACCT_REPORT_MAP_OWNER';
+
+    IF v_table_count = 1 THEN
+        v_scoped_count := 0;
+    END IF;
+
     SELECT COUNT(*)
       INTO v_table_count
       FROM USER_TABLES

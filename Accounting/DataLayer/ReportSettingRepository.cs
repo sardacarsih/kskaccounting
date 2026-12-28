@@ -11,6 +11,40 @@ namespace Accounting.DataLayer
     {
         internal const int CommandTimeoutSeconds = 15;
 
+        // Same rule as the report packages: shared rows are a template, read only by a company without own settings.
+        internal const string EffectiveScope = @"
+               (account.IDDATA = :iddata OR (account.IDDATA IS NULL AND NOT EXISTS (
+                    SELECT 1
+                      FROM ACCT_REPORT_MAP_OWNER setup
+                      JOIN ACCT_REPORT_SECTION setup_section ON setup_section.REPORT_CODE = setup.REPORT_CODE
+                     WHERE setup.IDDATA = :iddata
+                       AND setup_section.SECTION_ID = account.SECTION_ID)))";
+
+        internal const string AdoptTemplateSql =
+            "BEGIN ACCT_REPORT_MAP_ADOPT(:iddata, :jenisAkunting, :reportCode); END;";
+
+        // The id may still be a template row's (loaded before the copy), so the own row is found by its key.
+        internal const string SaveOwnMappingSql = @"
+            MERGE INTO ACCT_REPORT_SECTION_ACCOUNT target
+            USING (
+                SELECT SECTION_ID,
+                       KODEACC_ROOT,
+                       NVL(MATCH_MODE, 'TREE') MATCH_MODE,
+                       GRP_CODE
+                  FROM ACCT_REPORT_SECTION_ACCOUNT
+                 WHERE SECTION_ACCOUNT_ID = :sectionAccountId
+                   AND (IDDATA IS NULL OR IDDATA = :iddata)
+            ) source
+               ON (target.IDDATA = :iddata
+                   AND target.JENIS_AKUNTING = :jenisAkunting
+                   AND target.SECTION_ID = source.SECTION_ID
+                   AND target.KODEACC_ROOT = source.KODEACC_ROOT
+                   AND NVL(target.MATCH_MODE, 'TREE') = source.MATCH_MODE
+                   AND NVL(target.GRP_CODE, '-') = NVL(source.GRP_CODE, '-'))
+             WHEN MATCHED THEN
+                UPDATE SET target.DISPLAY_ORDER = :displayOrder,
+                           target.IS_ACTIVE = :isActive";
+
         internal const string SectionQuery = @"
             SELECT SECTION_ID,
                    SECTION_CODE,
@@ -56,7 +90,7 @@ namespace Accounting.DataLayer
                     OR
                     (:jenisAkunting <> 'PKS' AND account.JENIS_AKUNTING IN ('*', :jenisAkunting))
                )
-               AND (account.IDDATA IS NULL OR account.IDDATA = :iddata)
+               AND " + EffectiveScope + @"
              ORDER BY account.DISPLAY_ORDER, account.KODEACC_ROOT";
 
         internal const string ValidationQuery = @"
@@ -93,7 +127,7 @@ namespace Accounting.DataLayer
                         OR
                         (:jenisAkunting <> 'PKS' AND account.JENIS_AKUNTING IN ('*', :jenisAkunting))
                    )
-                   AND (account.IDDATA IS NULL OR account.IDDATA = :iddata)
+                   AND " + EffectiveScope + @"
             ),
             tree_mappings AS (
                 SELECT *

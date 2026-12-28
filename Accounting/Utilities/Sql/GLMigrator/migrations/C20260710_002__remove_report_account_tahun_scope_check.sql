@@ -66,7 +66,7 @@ BEGIN
         fail('Report package body still references account.TAHUN.');
     END IF;
 
-    SELECT COUNT(1)
+    SELECT COUNT(DISTINCT account.SECTION_ID || ':' || account.KODEACC_ROOT)
       INTO v_count
       FROM ACCT_REPORT_SECTION_ACCOUNT account
       JOIN ACCT_REPORT_SECTION section

@@ -527,6 +527,12 @@ namespace Accounting.Form
             }
 
             int sectionId = GetInt(rowView.Row, "SECTION_ID");
+            if (!ConfirmSharedSectionChange())
+            {
+                await ReloadReportAsync(sectionId);
+                return;
+            }
+
             if (!SaveSection(rowView.Row))
             {
                 await ReloadReportAsync(sectionId);
@@ -534,6 +540,17 @@ namespace Accounting.Form
             }
 
             await ReloadReportAsync(sectionId);
+        }
+
+        private bool ConfirmSharedSectionChange()
+        {
+            return XtraMessageBox.Show(
+                this,
+                "Pengaturan section berlaku untuk SEMUA perusahaan. Lanjutkan?",
+                "Konfirmasi",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 
         private bool SaveSection(DataRow row)
@@ -787,6 +804,11 @@ namespace Accounting.Form
                 return;
             }
 
+            if (!ConfirmSharedSectionChange())
+            {
+                return;
+            }
+
             string sectionScopeFilter = BuildSectionScopeFilter();
             string resetSql = $@"
                 UPDATE ACCT_REPORT_SECTION
@@ -863,6 +885,7 @@ namespace Accounting.Form
                 return;
             }
 
+            SaveOwnMappings();
             if (!ReactivateInactiveMapping(sectionId, kodeAcc))
             {
                 AddRootMapping(sectionId, kodeAcc);
@@ -883,13 +906,14 @@ namespace Accounting.Form
                 return;
             }
 
-            DialogResult result = XtraMessageBox.Show("Deactivate mapping akun ini?", "Konfirmasi", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            DialogResult result = XtraMessageBox.Show($"Nonaktifkan mapping akun ini untuk {CompanyInfo.IDDATA}? Perusahaan lain tidak berubah.", "Konfirmasi", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (result != DialogResult.Yes)
             {
                 return;
             }
 
-            UpdateMappingActive(sectionAccountId, "N");
+            int displayOrder = Convert.ToInt32(gridView2.GetFocusedRowCellValue("URUT"));
+            SaveOwnMappings((sectionAccountId, displayOrder, "N"));
             await ReloadFocusedMappingAsync();
         }
 
@@ -1095,19 +1119,19 @@ namespace Accounting.Form
         private List<SectionAccountMapping> LoadActiveMappings(int sectionId)
         {
             const string sql = @"
-                SELECT SECTION_ACCOUNT_ID,
-                       KODEACC_ROOT,
-                       NVL(MATCH_MODE, 'TREE') MATCH_MODE,
-                       GRP_CODE
-                  FROM ACCT_REPORT_SECTION_ACCOUNT
-                 WHERE SECTION_ID = :sectionId
-                   AND IS_ACTIVE = 'Y'
+                SELECT account.SECTION_ACCOUNT_ID,
+                       account.KODEACC_ROOT,
+                       NVL(account.MATCH_MODE, 'TREE') MATCH_MODE,
+                       account.GRP_CODE
+                  FROM ACCT_REPORT_SECTION_ACCOUNT account
+                 WHERE account.SECTION_ID = :sectionId
+                   AND account.IS_ACTIVE = 'Y'
                    AND (
-                        (:jenisAkunting = 'PKS' AND JENIS_AKUNTING = 'PKS')
+                        (:jenisAkunting = 'PKS' AND account.JENIS_AKUNTING = 'PKS')
                         OR
-                        (:jenisAkunting <> 'PKS' AND JENIS_AKUNTING IN ('*', :jenisAkunting))
+                        (:jenisAkunting <> 'PKS' AND account.JENIS_AKUNTING IN ('*', :jenisAkunting))
                    )
-                   AND (IDDATA IS NULL OR IDDATA = :iddata)
+                   AND " + ReportSettingRepository.EffectiveScope + @"
                  ORDER BY DISPLAY_ORDER, SECTION_ACCOUNT_ID";
 
             using OracleConnection connection = new(LoginInfo.OracleConnString);
@@ -1308,12 +1332,16 @@ namespace Accounting.Form
         {
             const string sql = @"
                 SELECT COUNT(1)
-                  FROM ACCT_REPORT_SECTION_ACCOUNT
-                 WHERE SECTION_ID = :sectionId
-                   AND KODEACC_ROOT = :kodeAcc
-                   AND IS_ACTIVE = 'Y'
-                   AND JENIS_AKUNTING = :jenisAkunting
-                   AND (IDDATA IS NULL OR IDDATA = :iddata)";
+                  FROM ACCT_REPORT_SECTION_ACCOUNT account
+                 WHERE account.SECTION_ID = :sectionId
+                   AND account.KODEACC_ROOT = :kodeAcc
+                   AND account.IS_ACTIVE = 'Y'
+                   AND (
+                        (:jenisAkunting = 'PKS' AND account.JENIS_AKUNTING = 'PKS')
+                        OR
+                        (:jenisAkunting <> 'PKS' AND account.JENIS_AKUNTING IN ('*', :jenisAkunting))
+                   )
+                   AND " + ReportSettingRepository.EffectiveScope;
 
             using OracleConnection connection = new(LoginInfo.OracleConnString);
             connection.Open();
@@ -1338,10 +1366,11 @@ namespace Accounting.Form
                    AND KODEACC_ROOT = :kodeAcc
                    AND IS_ACTIVE = 'N'
                    AND JENIS_AKUNTING = :jenisAkunting
-                   AND (IDDATA IS NULL OR IDDATA = :iddata)";
+                   AND IDDATA = :iddata";
 
             using OracleConnection connection = new(LoginInfo.OracleConnString);
             connection.Open();
+            connection.ClientId = LoginInfo.userID;
             using OracleCommand command = new(sql, connection)
             {
                 BindByName = true,
@@ -1357,6 +1386,7 @@ namespace Accounting.Form
         {
             using OracleConnection connection = new(LoginInfo.OracleConnString);
             connection.Open();
+            connection.ClientId = LoginInfo.userID;
             using OracleCommand command = new(AddRootMappingSql, connection)
             {
                 BindByName = true,
@@ -1369,23 +1399,46 @@ namespace Accounting.Form
             command.ExecuteNonQuery();
         }
 
-        private static void UpdateMappingActive(int sectionAccountId, string isActive)
+        // First change for a company: copy the template so the change stays with this company. No-op afterwards.
+        private void SaveOwnMappings(params (int Id, int DisplayOrder, string IsActive)[] changes)
         {
-            const string sql = @"
-                UPDATE ACCT_REPORT_SECTION_ACCOUNT
-                   SET IS_ACTIVE = :isActive
-                 WHERE SECTION_ACCOUNT_ID = :sectionAccountId";
-
             using OracleConnection connection = new(LoginInfo.OracleConnString);
             connection.Open();
-            using OracleCommand command = new(sql, connection)
+            connection.ClientId = LoginInfo.userID;
+            using OracleTransaction transaction = connection.BeginTransaction();
+            using (OracleCommand adopt = new(ReportSettingRepository.AdoptTemplateSql, connection)
             {
                 BindByName = true,
-                CommandType = CommandType.Text
-            };
-            command.Parameters.Add("isActive", OracleDbType.Char, 1).Value = NormalizeFlag(isActive);
-            command.Parameters.Add("sectionAccountId", OracleDbType.Int32).Value = sectionAccountId;
-            command.ExecuteNonQuery();
+                CommandType = CommandType.Text,
+                Transaction = transaction
+            })
+            {
+                adopt.Parameters.Add("iddata", OracleDbType.Varchar2, 20).Value = CompanyInfo.IDDATA;
+                adopt.Parameters.Add("jenisAkunting", OracleDbType.Varchar2, 20).Value = CompanyInfo.JENIS_AKUNTING;
+                adopt.Parameters.Add("reportCode", OracleDbType.Varchar2, 30).Value = currentReportCode;
+                adopt.ExecuteNonQuery();
+            }
+
+            foreach ((int id, int displayOrder, string isActive) in changes)
+            {
+                using OracleCommand command = new(ReportSettingRepository.SaveOwnMappingSql, connection)
+                {
+                    BindByName = true,
+                    CommandType = CommandType.Text,
+                    Transaction = transaction
+                };
+                command.Parameters.Add("sectionAccountId", OracleDbType.Int32).Value = id;
+                command.Parameters.Add("iddata", OracleDbType.Varchar2, 20).Value = CompanyInfo.IDDATA;
+                command.Parameters.Add("jenisAkunting", OracleDbType.Varchar2, 20).Value = CompanyInfo.JENIS_AKUNTING;
+                command.Parameters.Add("displayOrder", OracleDbType.Int32).Value = displayOrder;
+                command.Parameters.Add("isActive", OracleDbType.Char, 1).Value = NormalizeFlag(isActive);
+                if (command.ExecuteNonQuery() != 1)
+                {
+                    throw new InvalidOperationException("Mapping akun sudah berubah. Muat ulang setting lalu coba kembali.");
+                }
+            }
+
+            transaction.Commit();
         }
 
         private bool MoveFocusedMapping(int direction)
@@ -1409,37 +1462,10 @@ namespace Accounting.Form
 
             DataRow currentRow = table.Rows[currentIndex];
             DataRow targetRow = table.Rows[targetIndex];
-            SwapMappingOrder(
-                Convert.ToInt32(currentRow["SECTION_ACCOUNT_ID"]),
-                Convert.ToInt32(currentRow["URUT"]),
-                Convert.ToInt32(targetRow["SECTION_ACCOUNT_ID"]),
-                Convert.ToInt32(targetRow["URUT"]));
+            SaveOwnMappings(
+                (Convert.ToInt32(currentRow["SECTION_ACCOUNT_ID"]), Convert.ToInt32(targetRow["URUT"]), "Y"),
+                (Convert.ToInt32(targetRow["SECTION_ACCOUNT_ID"]), Convert.ToInt32(currentRow["URUT"]), "Y"));
             return true;
-        }
-
-        private static void SwapMappingOrder(int firstId, int firstOrder, int secondId, int secondOrder)
-        {
-            const string sql = @"
-                UPDATE ACCT_REPORT_SECTION_ACCOUNT
-                   SET DISPLAY_ORDER = CASE SECTION_ACCOUNT_ID
-                       WHEN :firstId THEN :secondOrder
-                       WHEN :secondId THEN :firstOrder
-                       ELSE DISPLAY_ORDER
-                   END
-                 WHERE SECTION_ACCOUNT_ID IN (:firstId, :secondId)";
-
-            using OracleConnection connection = new(LoginInfo.OracleConnString);
-            connection.Open();
-            using OracleCommand command = new(sql, connection)
-            {
-                BindByName = true,
-                CommandType = CommandType.Text
-            };
-            command.Parameters.Add("firstId", OracleDbType.Int32).Value = firstId;
-            command.Parameters.Add("secondOrder", OracleDbType.Int32).Value = secondOrder;
-            command.Parameters.Add("secondId", OracleDbType.Int32).Value = secondId;
-            command.Parameters.Add("firstOrder", OracleDbType.Int32).Value = firstOrder;
-            command.ExecuteNonQuery();
         }
 
         private int? GetFocusedSectionIdOrNull()

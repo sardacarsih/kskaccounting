@@ -538,6 +538,14 @@
       "script": "migrations/V20261121_001__ais_komponen_acct_default.sql",
       "rollbackScript": "migrations/R20261121_001__ais_komponen_acct_default.sql",
       "checkScript": "migrations/C20261121_001__ais_komponen_acct_default_check.sql"
+    },
+    {
+      "id": "20261228_001_report_mapping_per_iddata",
+      "order": 72,
+      "description": "Give every IDDATA its own report mappings (shared rows become a template) and audit mapping changes.",
+      "script": "migrations/V20261228_001__report_mapping_per_iddata.sql",
+      "rollbackScript": "migrations/R20261228_001__report_mapping_per_iddata.sql",
+      "checkScript": "migrations/C20261228_001__report_mapping_per_iddata_check.sql"
     }
   ]
 }
