@@ -11,25 +11,24 @@ namespace Accounting.DataLayer
     {
         internal const int CommandTimeoutSeconds = 15;
 
-        // Same rule as IDDATA_OVERRIDE in the report packages: a company's own row replaces the shared row.
+        // Same rule as the report packages: shared rows are a template, read only by a company without own settings.
         internal const string EffectiveScope = @"
                (account.IDDATA = :iddata OR (account.IDDATA IS NULL AND NOT EXISTS (
                     SELECT 1
-                      FROM ACCT_REPORT_SECTION_ACCOUNT own
-                     WHERE own.IDDATA = :iddata
-                       AND own.SECTION_ID = account.SECTION_ID
-                       AND own.KODEACC_ROOT = account.KODEACC_ROOT
-                       AND NVL(own.MATCH_MODE, 'TREE') = NVL(account.MATCH_MODE, 'TREE')
-                       AND NVL(own.GRP_CODE, '-') = NVL(account.GRP_CODE, '-')
-                       AND DECODE(own.JENIS_AKUNTING, 'PKS', 1, 0) = DECODE(account.JENIS_AKUNTING, 'PKS', 1, 0))))";
+                      FROM ACCT_REPORT_MAP_OWNER setup
+                      JOIN ACCT_REPORT_SECTION setup_section ON setup_section.REPORT_CODE = setup.REPORT_CODE
+                     WHERE setup.IDDATA = :iddata
+                       AND setup_section.SECTION_ID = account.SECTION_ID)))";
 
-        // Saves order/status for one company only: a shared row is copied, never changed.
+        internal const string AdoptTemplateSql =
+            "BEGIN ACCT_REPORT_MAP_ADOPT(:iddata, :jenisAkunting, :reportCode); END;";
+
+        // The id may still be a template row's (loaded before the copy), so the own row is found by its key.
         internal const string SaveOwnMappingSql = @"
             MERGE INTO ACCT_REPORT_SECTION_ACCOUNT target
             USING (
                 SELECT SECTION_ID,
                        KODEACC_ROOT,
-                       INCLUDE_CHILDREN,
                        NVL(MATCH_MODE, 'TREE') MATCH_MODE,
                        GRP_CODE
                   FROM ACCT_REPORT_SECTION_ACCOUNT
@@ -44,12 +43,7 @@ namespace Accounting.DataLayer
                    AND NVL(target.GRP_CODE, '-') = NVL(source.GRP_CODE, '-'))
              WHEN MATCHED THEN
                 UPDATE SET target.DISPLAY_ORDER = :displayOrder,
-                           target.IS_ACTIVE = :isActive
-             WHEN NOT MATCHED THEN
-                INSERT (SECTION_ID, JENIS_AKUNTING, IDDATA, KODEACC_ROOT, DISPLAY_ORDER,
-                        INCLUDE_CHILDREN, IS_ACTIVE, MATCH_MODE, GRP_CODE)
-                VALUES (source.SECTION_ID, :jenisAkunting, :iddata, source.KODEACC_ROOT, :displayOrder,
-                        source.INCLUDE_CHILDREN, :isActive, source.MATCH_MODE, source.GRP_CODE)";
+                           target.IS_ACTIVE = :isActive";
 
         internal const string SectionQuery = @"
             SELECT SECTION_ID,

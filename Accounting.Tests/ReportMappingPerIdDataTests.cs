@@ -4,9 +4,9 @@ using System.Text.RegularExpressions;
 
 namespace Accounting.Tests;
 
-public sealed class ReportMappingIdDataOverrideTests
+public sealed class ReportMappingPerIdDataTests
 {
-    private const string MigrationId = "20261228_001_report_mapping_iddata_override";
+    private const string MigrationId = "20261228_001_report_mapping_per_iddata";
 
     [Fact]
     public void Manifest_RegistersMigrationLastWithExistingFiles()
@@ -29,7 +29,7 @@ public sealed class ReportMappingIdDataOverrideTests
     [Fact]
     public void Migration_PatchesEveryPackageThatReadsMappings()
     {
-        string sql = ReadMigration("V20261228_001__report_mapping_iddata_override.sql");
+        string sql = ReadMigration("V20261228_001__report_mapping_per_iddata.sql");
 
         foreach (string package in new[]
                  {
@@ -41,11 +41,10 @@ public sealed class ReportMappingIdDataOverrideTests
     }
 
     [Fact]
-    public void ClientAndPackages_UseTheSameOverrideRule()
+    public void ClientAndPackages_UseTheSameOwnSettingsRule()
     {
         string clientRule = Normalize(ReportSettingRepository.EffectiveScope).Replace(":iddata", "p_IDDATA");
-        string packageSql = Normalize(ReadMigration("V20261228_001__report_mapping_iddata_override.sql"))
-            .Replace("/* IDDATA_OVERRIDE */ ", string.Empty);
+        string packageSql = Normalize(ReadMigration("V20261228_001__report_mapping_per_iddata.sql"));
 
         Assert.Contains(clientRule, packageSql);
         Assert.Contains(ReportSettingRepository.EffectiveScope, ReportSettingRepository.MappingQuery);
@@ -58,7 +57,21 @@ public sealed class ReportMappingIdDataOverrideTests
         string sql = Normalize(ReportSettingRepository.SaveOwnMappingSql);
 
         Assert.Contains("ON (target.IDDATA = :iddata", sql);
-        Assert.Contains("VALUES (source.SECTION_ID, :jenisAkunting, :iddata,", sql);
+        Assert.DoesNotContain("INSERT", sql);
+    }
+
+    [Fact]
+    public void Migration_ReplacesPackagesBeforeCopyAndCommitsOnlyIdenticalMappings()
+    {
+        string sql = ReadMigration("V20261228_001__report_mapping_per_iddata.sql");
+
+        // Copies next to active shared rows count twice unless every package already ignores the shared rows.
+        int copy = sql.IndexOf("        ACCT_REPORT_MAP_ADOPT(company.IDDATA", StringComparison.Ordinal);
+        Assert.True(sql.LastIndexOf("    patch_body('", StringComparison.Ordinal) < copy);
+        Assert.InRange(
+            sql.IndexOf("v_hash_before <> v_hash_after", StringComparison.Ordinal),
+            copy,
+            sql.LastIndexOf("COMMIT;", StringComparison.Ordinal));
     }
 
     [Fact]

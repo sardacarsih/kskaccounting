@@ -885,6 +885,7 @@ namespace Accounting.Form
                 return;
             }
 
+            SaveOwnMappings();
             if (!ReactivateInactiveMapping(sectionId, kodeAcc))
             {
                 AddRootMapping(sectionId, kodeAcc);
@@ -1398,12 +1399,26 @@ namespace Accounting.Form
             command.ExecuteNonQuery();
         }
 
-        private static void SaveOwnMappings(params (int Id, int DisplayOrder, string IsActive)[] changes)
+        // First change for a company: copy the template so the change stays with this company. No-op afterwards.
+        private void SaveOwnMappings(params (int Id, int DisplayOrder, string IsActive)[] changes)
         {
             using OracleConnection connection = new(LoginInfo.OracleConnString);
             connection.Open();
             connection.ClientId = LoginInfo.userID;
             using OracleTransaction transaction = connection.BeginTransaction();
+            using (OracleCommand adopt = new(ReportSettingRepository.AdoptTemplateSql, connection)
+            {
+                BindByName = true,
+                CommandType = CommandType.Text,
+                Transaction = transaction
+            })
+            {
+                adopt.Parameters.Add("iddata", OracleDbType.Varchar2, 20).Value = CompanyInfo.IDDATA;
+                adopt.Parameters.Add("jenisAkunting", OracleDbType.Varchar2, 20).Value = CompanyInfo.JENIS_AKUNTING;
+                adopt.Parameters.Add("reportCode", OracleDbType.Varchar2, 30).Value = currentReportCode;
+                adopt.ExecuteNonQuery();
+            }
+
             foreach ((int id, int displayOrder, string isActive) in changes)
             {
                 using OracleCommand command = new(ReportSettingRepository.SaveOwnMappingSql, connection)
@@ -1417,7 +1432,10 @@ namespace Accounting.Form
                 command.Parameters.Add("jenisAkunting", OracleDbType.Varchar2, 20).Value = CompanyInfo.JENIS_AKUNTING;
                 command.Parameters.Add("displayOrder", OracleDbType.Int32).Value = displayOrder;
                 command.Parameters.Add("isActive", OracleDbType.Char, 1).Value = NormalizeFlag(isActive);
-                command.ExecuteNonQuery();
+                if (command.ExecuteNonQuery() != 1)
+                {
+                    throw new InvalidOperationException("Mapping akun sudah berubah. Muat ulang setting lalu coba kembali.");
+                }
             }
 
             transaction.Commit();

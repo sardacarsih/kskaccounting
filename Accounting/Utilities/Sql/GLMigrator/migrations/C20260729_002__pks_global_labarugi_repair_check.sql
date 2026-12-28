@@ -41,8 +41,8 @@ BEGIN
       FROM ACCT_REPORT_SECTION_ACCOUNT
      WHERE UPPER(TRIM(JENIS_AKUNTING)) = 'PKS'
        AND TRIM(IDDATA) IS NOT NULL
-       -- Per-company PKS rows are valid once the override rule is installed.
-       AND NOT EXISTS (SELECT 1 FROM GL_MIGRATION_HISTORY WHERE MIGRATION_ID = '20261228_001_report_mapping_iddata_override');
+       -- Per-company PKS rows are valid once companies own their mappings.
+       AND NOT EXISTS (SELECT 1 FROM GL_MIGRATION_HISTORY WHERE MIGRATION_ID = '20261228_001_report_mapping_per_iddata');
 
     IF v_count <> 0 THEN
         RAISE_APPLICATION_ERROR(-20882, 'Scoped PKS mappings returned after Laba Rugi repair: ' || v_count || ' rows.');

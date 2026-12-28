@@ -1,5 +1,5 @@
--- Purpose: Verify that every report mapping reader lets a company row override the shared row, and that
---          mapping changes are audited.
+-- Purpose: Verify that every report mapping reader uses the company's own settings, that companies own their
+--          settings, and that mapping changes are audited.
 
 SET SERVEROUTPUT ON;
 SET DEFINE OFF;
@@ -16,10 +16,21 @@ BEGIN
        AND object.STATUS = 'VALID'
      WHERE source.NAME IN ('ACCT_REPORT_ENGINE_V1', 'ACCT_LAPORAN_V2', 'ACCT_JURNAL_CLOSING_V2', 'ACCT_REPORT_DRILLDOWN_V1')
        AND source.TYPE = 'PACKAGE BODY'
-       AND source.TEXT LIKE '%IDDATA_OVERRIDE%';
+       AND source.TEXT LIKE '%ACCT_REPORT_MAP_OWNER%';
 
     IF v_count <> 4 THEN
-        RAISE_APPLICATION_ERROR(-20972, 'Report packages with the IDDATA override: ' || v_count || '/4.');
+        RAISE_APPLICATION_ERROR(-20972, 'Report packages using own settings: ' || v_count || '/4.');
+    END IF;
+
+    SELECT COUNT(*)
+      INTO v_count
+      FROM USER_OBJECTS
+     WHERE OBJECT_NAME = 'ACCT_REPORT_MAP_ADOPT'
+       AND OBJECT_TYPE = 'PROCEDURE'
+       AND STATUS = 'VALID';
+
+    IF v_count <> 1 THEN
+        RAISE_APPLICATION_ERROR(-20975, 'ACCT_REPORT_MAP_ADOPT must be VALID.');
     END IF;
 
     SELECT COUNT(*)
@@ -36,6 +47,6 @@ BEGIN
         RAISE_APPLICATION_ERROR(-20973, 'TRG_ACCT_REPORT_MAP_AUDIT must be VALID and ENABLED.');
     END IF;
 
-    DBMS_OUTPUT.PUT_LINE('OK: report mapping IDDATA override and audit are active.');
+    DBMS_OUTPUT.PUT_LINE('OK: own report mappings and audit are active.');
 END;
 /
