@@ -20,7 +20,19 @@ BEGIN
               AND NVL(shared.MATCH_MODE, 'TREE') = NVL(own.MATCH_MODE, 'TREE')
               AND NVL(shared.GRP_CODE, '-') = NVL(own.GRP_CODE, '-')
               AND (shared.JENIS_AKUNTING = own.JENIS_AKUNTING
-                   OR (shared.JENIS_AKUNTING = '*' AND own.JENIS_AKUNTING <> 'PKS')));
+                   OR (shared.JENIS_AKUNTING = '*' AND own.JENIS_AKUNTING <> 'PKS')
+                   -- PKS Neraca copied from the general template (see ACCT_REPORT_MAP_ADOPT).
+                   OR (shared.JENIS_AKUNTING = '*' AND EXISTS (
+                           SELECT 1 FROM ACCT_REPORT_SECTION section
+                            WHERE section.SECTION_ID = shared.SECTION_ID AND section.REPORT_CODE = 'NERACA')
+                       AND NOT EXISTS (
+                           SELECT 1
+                             FROM ACCT_REPORT_SECTION_ACCOUNT pks
+                             JOIN ACCT_REPORT_SECTION pks_section ON pks_section.SECTION_ID = pks.SECTION_ID
+                            WHERE pks_section.REPORT_CODE = 'NERACA'
+                              AND pks.JENIS_AKUNTING = 'PKS'
+                              AND pks.IDDATA IS NULL
+                              AND pks.IS_ACTIVE = 'Y'))));
     DBMS_OUTPUT.PUT_LINE('OWN COPIES REMOVED: ' || SQL%ROWCOUNT);
     DELETE FROM ACCT_REPORT_MAP_OWNER;
     COMMIT;

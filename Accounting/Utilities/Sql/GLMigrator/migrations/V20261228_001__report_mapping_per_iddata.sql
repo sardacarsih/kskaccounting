@@ -54,13 +54,15 @@ END;
 CREATE OR REPLACE TRIGGER TRG_ACCT_REPORT_MAP_AUDIT
 AFTER INSERT OR UPDATE OR DELETE ON ACCT_REPORT_SECTION_ACCOUNT
 FOR EACH ROW
+DECLARE
+    v_action VARCHAR2(10) := CASE WHEN INSERTING THEN 'INSERT' WHEN UPDATING THEN 'UPDATE' ELSE 'DELETE' END;
 BEGIN
     INSERT INTO ACCT_REPORT_MAP_AUDIT (
         ACTION_TYPE, ACTION_BY, OS_USER, CLIENT_HOST,
         SECTION_ACCOUNT_ID, SECTION_ID, JENIS_AKUNTING, IDDATA, KODEACC_ROOT, MATCH_MODE, GRP_CODE,
         OLD_IS_ACTIVE, NEW_IS_ACTIVE, OLD_DISPLAY_ORDER, NEW_DISPLAY_ORDER)
     VALUES (
-        CASE WHEN INSERTING THEN 'INSERT' WHEN UPDATING THEN 'UPDATE' ELSE 'DELETE' END,
+        v_action,
         SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_IDENTIFIER'), 1, 128),
         SUBSTR(SYS_CONTEXT('USERENV', 'OS_USER'), 1, 128),
         SUBSTR(SYS_CONTEXT('USERENV', 'HOST'), 1, 128),
@@ -110,6 +112,16 @@ BEGIN
                 (p_JENIS = 'PKS' AND account.JENIS_AKUNTING = 'PKS')
                 OR
                 (p_JENIS <> 'PKS' AND account.JENIS_AKUNTING IN ('*', p_JENIS))
+                OR
+                -- Databases that skipped 20260729_001 have no PKS Neraca template; PKS uses the general one there.
+                (p_JENIS = 'PKS' AND p_REPORT_CODE = 'NERACA' AND account.JENIS_AKUNTING = '*' AND NOT EXISTS (
+                    SELECT 1
+                      FROM ACCT_REPORT_SECTION_ACCOUNT pks
+                      JOIN ACCT_REPORT_SECTION pks_section ON pks_section.SECTION_ID = pks.SECTION_ID
+                     WHERE pks_section.REPORT_CODE = 'NERACA'
+                       AND pks.JENIS_AKUNTING = 'PKS'
+                       AND pks.IDDATA IS NULL
+                       AND pks.IS_ACTIVE = 'Y'))
            )
     ) source
        ON (target.IDDATA = p_IDDATA
@@ -126,6 +138,23 @@ BEGIN
                 INCLUDE_CHILDREN, IS_ACTIVE, MATCH_MODE, GRP_CODE)
         VALUES (source.SECTION_ID, p_JENIS, p_IDDATA, source.KODEACC_ROOT, source.DISPLAY_ORDER,
                 source.INCLUDE_CHILDREN, 'Y', source.MATCH_MODE, source.GRP_CODE);
+END;
+/
+
+-- SQL*Plus only warns about compilation errors, and an invalid trigger would block every mapping change.
+DECLARE
+    v_error VARCHAR2(1000);
+BEGIN
+    SELECT MAX(NAME || ' baris ' || LINE || ': ' || TEXT) KEEP (DENSE_RANK FIRST ORDER BY NAME, SEQUENCE)
+      INTO v_error
+      FROM USER_ERRORS
+     WHERE NAME IN ('TRG_ACCT_REPORT_MAP_AUDIT', 'ACCT_REPORT_MAP_ADOPT')
+       AND ATTRIBUTE = 'ERROR';
+
+    IF v_error IS NOT NULL THEN
+        EXECUTE IMMEDIATE 'DROP TRIGGER TRG_ACCT_REPORT_MAP_AUDIT';
+        RAISE_APPLICATION_ERROR(-20976, SUBSTR(v_error, 1, 900));
+    END IF;
 END;
 /
 
@@ -181,6 +210,7 @@ DECLARE
     v_rows_after  NUMBER;
     v_hash_after  NUMBER;
     v_companies   NUMBER := 0;
+    v_neraca_by_jenis NUMBER;
 
     PROCEDURE snapshot(p_IDDATA IN VARCHAR2, p_JENIS IN VARCHAR2, p_REPORT_CODE IN VARCHAR2,
                        p_rows OUT NUMBER, p_hash OUT NUMBER) IS
@@ -195,6 +225,8 @@ DECLARE
          WHERE section.REPORT_CODE = p_REPORT_CODE
            AND account.IS_ACTIVE = 'Y'
            AND (
+                (p_REPORT_CODE = 'NERACA' AND v_neraca_by_jenis = 0)
+                OR
                 (p_JENIS = 'PKS' AND account.JENIS_AKUNTING = 'PKS')
                 OR
                 (p_JENIS <> 'PKS' AND account.JENIS_AKUNTING IN ('*', p_JENIS))
@@ -207,6 +239,14 @@ DECLARE
                        AND setup_section.SECTION_ID = account.SECTION_ID)));
     END;
 BEGIN
+    -- LAP_NERACA_V2 filters on JENIS_AKUNTING only where 20260729_001 ran; compare what it really reads.
+    SELECT COUNT(*)
+      INTO v_neraca_by_jenis
+      FROM USER_SOURCE
+     WHERE NAME = 'ACCT_LAPORAN_V2'
+       AND TYPE = 'PACKAGE BODY'
+       AND TEXT LIKE '%account.JENIS_AKUNTING%';
+
     FOR company IN (
         SELECT detail.IDDATA,
                CASE WHEN MAX(CASE WHEN TRIM(detail.JENIS_AKUNTANSI) = 'PKS' THEN 1 ELSE 0 END) = 1 THEN 'PKS'

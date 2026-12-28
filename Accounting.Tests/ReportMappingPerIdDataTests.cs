@@ -61,6 +61,14 @@ public sealed class ReportMappingPerIdDataTests
     }
 
     [Fact]
+    public void PksGlobalMigrations_AreNotTriggeredByOwnPksMappings()
+    {
+        Assert.Matches(
+            @"'ACCT_REPORT_MAP_OWNER';\s+IF v_table_count = 1 THEN\s+v_scoped_count := 0;",
+            ReadMigration("A20260729_001__pks_scope_applicable.sql"));
+    }
+
+    [Fact]
     public void Migration_ReplacesPackagesBeforeCopyAndCommitsOnlyIdenticalMappings()
     {
         string sql = ReadMigration("V20261228_001__report_mapping_per_iddata.sql");
